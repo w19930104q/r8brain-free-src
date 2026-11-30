@@ -217,29 +217,22 @@ public:
 		memset( &PrevInput[ 0 ], 0,
 			(size_t) PrevInputLen * sizeof( PrevInput[ 0 ]));
 
-		if( DoConsumeLatency )
+		LatencyLeft = ( DoConsumeLatency ? Latency : 0 );
+
+		if( DownShift > 0 )
 		{
-			LatencyLeft = Latency;
+			memset( &CurOutput[ 0 ], 0,
+				(size_t) ( BlockLen2 >> DownShift ) *
+				sizeof( CurOutput[ 0 ]));
 		}
 		else
 		{
-			LatencyLeft = 0;
+			memset( &CurOutput[ BlockLen2 - OutOffset ], 0,
+				(size_t) OutOffset * sizeof( CurOutput[ 0 ]));
 
-			if( DownShift > 0 )
-			{
-				memset( &CurOutput[ 0 ], 0,
-					(size_t) ( BlockLen2 >> DownShift ) *
-					sizeof( CurOutput[ 0 ]));
-			}
-			else
-			{
-				memset( &CurOutput[ BlockLen2 - OutOffset ], 0,
-					(size_t) OutOffset * sizeof( CurOutput[ 0 ]));
-
-				memset( &CurOutput[ 0 ], 0,
-					(size_t) ( InputLen - OutOffset ) *
-					sizeof( CurOutput[ 0 ]));
-			}
+			memset( &CurOutput[ 0 ], 0,
+				(size_t) ( InputLen - OutOffset ) *
+				sizeof( CurOutput[ 0 ]));
 		}
 
 		memset( CurInput, 0, (size_t) InputDelay * sizeof( CurInput[ 0 ]));

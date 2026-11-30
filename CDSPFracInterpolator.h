@@ -829,8 +829,7 @@ public:
 		ReadPos = flb; // Set "read" position to account for filter's
 			// latency at zero fractional delay.
 
-		memset( &Buf[ ReadPos ], 0,
-			(size_t) ( BufLen - flb ) * sizeof( Buf[ 0 ]));
+		memset( Buf, 0, ( BufLen + 29 ) * sizeof( Buf[ 0 ]));
 
 		if( IsWhole )
 		{

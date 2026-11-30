@@ -675,8 +675,7 @@ public:
 			// 0 case, where `flb` equals `BufLen`, thus preventing an overrun
 			// read past the ring buffer's mirror zone.
 
-		memset( &Buf[ ReadPos ], 0,
-			(size_t) ( BufLen - flb ) * sizeof( Buf[ 0 ]));
+		memset( Buf, 0, ( BufLen + ( FltBufLen * 2 - 1 )) * sizeof( Buf[ 0 ]));
 	}
 
 	virtual int process( double* ip, int l, double*& op0 )

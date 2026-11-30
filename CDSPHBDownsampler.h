@@ -131,11 +131,7 @@ public:
 		WritePos2 = 0;
 		ReadPos = flb; // Set "read" position to account for filter's latency.
 
-		memset( &Buf[ ReadPos ], 0,
-			(size_t) ( BufLen - flb ) * sizeof( Buf[ 0 ]));
-
-		memset( &Buf[ BufLenPad + ReadPos ], 0,
-			(size_t) ( BufLen - flb ) * sizeof( Buf[ 0 ]));
+		memset( Buf, 0, ( BufLenPad * 2 ) * sizeof( Buf[ 0 ]));
 	}
 
 	virtual int process( double* ip, int l, double*& op0 )
