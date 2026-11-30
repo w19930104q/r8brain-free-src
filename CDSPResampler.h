@@ -128,6 +128,7 @@ public:
 		: MaxInLen( aMaxInLen )
 		, CurMaxOutLen( aMaxInLen )
 		, LatencyFrac( 0.0 )
+		, InpBufReady( false )
 	{
 		R8BASSERT( SrcSampleRate > 0.0 );
 		R8BASSERT( DstSampleRate > 0.0 );
@@ -535,6 +536,21 @@ public:
 	{
 		R8BASSERT( l >= 0 && l <= MaxInLen );
 
+		const int TmpBufTotalCap = TmpBufCapacities[ 0 ] + TmpBufCapacities[ 1 ];
+
+		if( TmpBufTotalCap > 0 && ip0 + l > &TmpBufAll[ 0 ] &&
+			ip0 < &TmpBufAll[ 0 ] + TmpBufTotalCap )
+		{
+			if( !InpBufReady )
+			{
+				InpBuf.alloc( MaxInLen );
+				InpBufReady = true;
+			}
+
+			memcpy( &InpBuf[ 0 ], ip0, (size_t) l * sizeof( ip0[ 0 ]));
+			ip0 = &InpBuf[ 0 ];
+		}
+
 		double* ip = ip0;
 		int tp = 0;
 		CDSPProcessor* ps = StepFirst;
@@ -630,6 +646,9 @@ private:
 	double LatencyFrac; ///< Current fractional latency. After object's
 		///< construction, equals to the remaining fractional latency in the
 		///< output.
+	CFixedBuffer< double > InpBuf; ///< Input snapshot buffer, used when
+		///< input overlaps with internal temporary buffers.
+	bool InpBufReady; ///< Whether InpBuf has been allocated.
 
 	/**
 	 * @brief Adds processor, updates `MaxOutLen` variable and adjusts length
