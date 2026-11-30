@@ -124,16 +124,44 @@ public:
 	CDSPResampler( const double SrcSampleRate, const double DstSampleRate,
 		const int aMaxInLen, const double ReqTransBand = 2.0,
 		const double ReqAtten = 206.91,
-		const EDSPFilterPhaseResponse ReqPhase = fprLinearPhase )
+		const EDSPFilterPhaseResponse ReqPhase = fprLinearPhase,
+		const int aChannelCount = 1 )
 		: MaxInLen( aMaxInLen )
 		, CurMaxOutLen( aMaxInLen )
 		, LatencyFrac( 0.0 )
+		, ChannelCount( aChannelCount )
+		, InterlvBufCap( 0 )
 	{
 		R8BASSERT( SrcSampleRate > 0.0 );
 		R8BASSERT( DstSampleRate > 0.0 );
-		R8BASSERT( MaxInLen > 0 );
+		R8BASSERT( MaxInLen > 0 && MaxInLen % ChannelCount == 0 );
 		R8BASSERT( ReqTransBand > 0.0 );
 		R8BASSERT( ReqAtten > 0.0 );
+		R8BASSERT( ChannelCount > 0 );
+
+		if( ChannelCount > 1 )
+		{
+			const int SubMaxInLen = MaxInLen / ChannelCount;
+			ChanResamps.alloc( ChannelCount );
+
+			for( int i = 0; i < ChannelCount; i++ )
+			{
+				ChanResamps[ i ] = new CDSPResampler( SrcSampleRate,
+					DstSampleRate, SubMaxInLen, ReqTransBand, ReqAtten,
+					ReqPhase, 1 );
+			}
+
+			LatencyFrac = ChanResamps[ 0 ] -> getLatencyFrac();
+			CurMaxOutLen = ChanResamps[ 0 ] -> getMaxOutLen( SubMaxInLen ) *
+				ChannelCount;
+
+			DeinterBuf.alloc( MaxInLen );
+
+			R8BCONSOLE( "* CDSPResampler: multi-channel count=%i\n",
+				ChannelCount );
+
+			return;
+		}
 
 		R8BCONSOLE( "* CDSPResampler: src=%.1f dst=%.1f len=%i tb=%.1f "
 			"att=%.2f ph=%i\n", SrcSampleRate, DstSampleRate, aMaxInLen,
@@ -379,6 +407,12 @@ public:
 	{
 		R8BASSERT( ReqOutPos >= 0 );
 
+		if( ChannelCount > 1 )
+		{
+			return( ChanResamps[ 0 ] -> getInLenBeforeOutPos( ReqOutPos ) *
+				ChannelCount );
+		}
+
 		if( Next != R8B_NULL )
 		{
 			ReqOutPos = Next -> getInLenBeforeOutPos( ReqOutPos );
@@ -459,11 +493,21 @@ public:
 
 	virtual int getLatency() const
 	{
+		if( ChannelCount > 1 )
+		{
+			return( ChanResamps[ 0 ] -> getLatency() );
+		}
+
 		return( 0 );
 	}
 
 	virtual double getLatencyFrac() const
 	{
+		if( ChannelCount > 1 )
+		{
+			return( ChanResamps[ 0 ] -> getLatencyFrac() );
+		}
+
 		return( LatencyFrac );
 	}
 
@@ -475,6 +519,11 @@ public:
 
 	virtual int getMaxOutLen( const int/* MaxInLen */) const
 	{
+		if( ChannelCount > 1 )
+		{
+			return( CurMaxOutLen );
+		}
+
 		return( CurMaxOutLen );
 	}
 
@@ -494,6 +543,16 @@ public:
 
 	virtual void clear()
 	{
+		if( ChannelCount > 1 )
+		{
+			for( int i = 0; i < ChannelCount; i++ )
+			{
+				ChanResamps[ i ] -> clear();
+			}
+
+			return;
+		}
+
 		CDSPProcessor* ps = StepFirst;
 
 		while( ps != R8B_NULL )
@@ -534,6 +593,54 @@ public:
 	virtual int process( double* ip0, int l, double*& op0 )
 	{
 		R8BASSERT( l >= 0 && l <= MaxInLen );
+
+		if( ChannelCount > 1 )
+		{
+			R8BASSERT( l % ChannelCount == 0 );
+
+			const int SubLen = l / ChannelCount;
+			double* deinter = &DeinterBuf[ 0 ];
+
+			// Deinterleave: L0 L1 L2 ... R0 R1 R2 ...
+			for( int i = 0; i < SubLen; i++ )
+			{
+				for( int ch = 0; ch < ChannelCount; ch++ )
+				{
+					deinter[ ch * SubLen + i ] = ip0[ i * ChannelCount + ch ];
+				}
+			}
+
+			// Process each channel through its sub-resampler
+			double* chanOps[ ChannelCount ];
+			int outLen = 0;
+
+			for( int ch = 0; ch < ChannelCount; ch++ )
+			{
+				double* chOp;
+				outLen = ChanResamps[ ch ] -> process(
+					deinter + ch * SubLen, SubLen, chOp );
+				chanOps[ ch ] = chOp;
+			}
+
+			if( InterlvBufCap < outLen * ChannelCount )
+			{
+				InterlvBuf.alloc( outLen * ChannelCount );
+				InterlvBufCap = outLen * ChannelCount;
+			}
+
+			// Reinterleave
+			for( int i = 0; i < outLen; i++ )
+			{
+				for( int ch = 0; ch < ChannelCount; ch++ )
+				{
+					InterlvBuf[ i * ChannelCount + ch ] =
+						chanOps[ ch ][ i ];
+				}
+			}
+
+			op0 = &InterlvBuf[ 0 ];
+			return( outLen * ChannelCount );
+		}
 
 		double* ip = ip0;
 		int tp = 0;
@@ -630,6 +737,16 @@ private:
 	double LatencyFrac; ///< Current fractional latency. After object's
 		///< construction, equals to the remaining fractional latency in the
 		///< output.
+
+	int ChannelCount; ///< Number of interleaved channels. 1 = single-channel
+		///< (default, backward compatible).
+	CFixedBuffer< CPtrKeeper< CDSPResampler > > ChanResamps; ///< Array of
+		///< per-channel sub-resamplers, used when ChannelCount > 1.
+	CFixedBuffer< double > DeinterBuf; ///< Deinterleave buffer for
+		///< multi-channel input.
+	CFixedBuffer< double > InterlvBuf; ///< Reinterleave buffer for
+		///< multi-channel output.
+	int InterlvBufCap; ///< Current capacity of the reinterleave buffer.
 
 	/**
 	 * @brief Adds processor, updates `MaxOutLen` variable and adjusts length
@@ -741,9 +858,10 @@ public:
 	 */
 
 	CDSPResampler16( const double SrcSampleRate, const double DstSampleRate,
-		const int aMaxInLen, const double ReqTransBand = 2.0 )
+		const int aMaxInLen, const double ReqTransBand = 2.0,
+		const int aChannelCount = 1 )
 		: CDSPResampler( SrcSampleRate, DstSampleRate, aMaxInLen, ReqTransBand,
-			136.45, fprLinearPhase )
+			136.45, fprLinearPhase, aChannelCount )
 	{
 	}
 };
@@ -772,9 +890,10 @@ public:
 	 */
 
 	CDSPResampler16IR( const double SrcSampleRate, const double DstSampleRate,
-		const int aMaxInLen, const double ReqTransBand = 2.0 )
+		const int aMaxInLen, const double ReqTransBand = 2.0,
+		const int aChannelCount = 1 )
 		: CDSPResampler( SrcSampleRate, DstSampleRate, aMaxInLen, ReqTransBand,
-			109.56, fprLinearPhase )
+			109.56, fprLinearPhase, aChannelCount )
 	{
 	}
 };
@@ -802,9 +921,10 @@ public:
 	 */
 
 	CDSPResampler24( const double SrcSampleRate, const double DstSampleRate,
-		const int aMaxInLen, const double ReqTransBand = 2.0 )
+		const int aMaxInLen, const double ReqTransBand = 2.0,
+		const int aChannelCount = 1 )
 		: CDSPResampler( SrcSampleRate, DstSampleRate, aMaxInLen, ReqTransBand,
-			180.15, fprLinearPhase )
+			180.15, fprLinearPhase, aChannelCount )
 	{
 	}
 };
