@@ -504,6 +504,107 @@ public:
 	}
 
 	/**
+	 * @brief Changes the source and destination sample rates dynamically,
+	 * preserving the source sample cursor continuity so that no samples
+	 * are repeated or skipped at the speed-change boundary.
+	 *
+	 * This method rebuilds the internal processor chain for the new ratio
+	 * and, when the old and new chains share the same underlying filter,
+	 * transfers the overlap / accumulator state so that the transition is
+	 * seamless.
+	 *
+	 * @param aSrcSampleRate New source sample rate.
+	 * @param aDstSampleRate New destination sample rate.
+	 */
+
+	void setSampleRates( const double aSrcSampleRate,
+		const double aDstSampleRate )
+	{
+		R8BASSERT( aSrcSampleRate > 0.0 );
+		R8BASSERT( aDstSampleRate > 0.0 );
+
+		if( aSrcSampleRate == aDstSampleRate )
+		{
+			clear();
+			return;
+		}
+
+		const int oldMaxInLen = MaxInLen;
+
+		// Save state from the old chain.
+		CDSPBlockConvolver* oldBC = R8B_NULL;
+		CFixedBuffer< double > savedPrevInput;
+		int savedPrevInputLen = 0;
+		const double* savedCurInput = R8B_NULL;
+		int savedInDataLeft = 0;
+		int savedUpSkip = 0;
+		int savedDownSkip = 0;
+		int savedLatencyLeft = 0;
+
+		if( StepFirst != R8B_NULL )
+		{
+			oldBC = (CDSPBlockConvolver*) (CDSPProcessor*) StepFirst;
+
+			savedPrevInputLen = oldBC -> getPrevInputLen();
+			if( savedPrevInputLen > 0 )
+			{
+				savedPrevInput.alloc( savedPrevInputLen );
+				oldBC -> getPrevInput( &savedPrevInput[ 0 ]);
+			}
+
+			savedInDataLeft = oldBC -> getInDataLeft();
+			savedUpSkip    = oldBC -> getUpSkip();
+			savedDownSkip  = oldBC -> getDownSkip();
+			savedLatencyLeft = oldBC -> getLatencyLeft();
+			savedCurInput  = oldBC -> getCurInput();
+		}
+
+		// Build the new processor chain via a temporary resampler.
+		{
+			CDSPResampler tmp( aSrcSampleRate, aDstSampleRate,
+				oldMaxInLen );
+
+			StepFirst = tmp.StepFirst.unkeep();
+			StepLast = tmp.StepLast; // copy the raw pointer
+
+			TmpBufCapacities[ 0 ] = tmp.TmpBufCapacities[ 0 ];
+			TmpBufCapacities[ 1 ] = tmp.TmpBufCapacities[ 1 ];
+			CurMaxOutLen = tmp.CurMaxOutLen;
+			LatencyFrac = tmp.LatencyFrac;
+			CurTmpBuf = 0;
+
+			createTmpBuffers();
+		}
+
+		// Inject saved state if the new chain also starts with a
+		// CDSPBlockConvolver whose overlap length matches.
+		if( oldBC != R8B_NULL && savedPrevInputLen > 0 &&
+			StepFirst != R8B_NULL )
+		{
+			CDSPBlockConvolver* newBC =
+				(CDSPBlockConvolver*) (CDSPProcessor*) StepFirst;
+
+			if( newBC -> getPrevInputLen() == savedPrevInputLen )
+			{
+				newBC -> injectState( &savedPrevInput[ 0 ],
+					savedPrevInputLen,
+					savedCurInput,
+					savedInDataLeft,
+					savedUpSkip,
+					savedDownSkip,
+					savedLatencyLeft );
+			}
+		}
+
+		// Delegate ratio change to CDSPFracInterpolator if present.
+		if( StepFirst != R8B_NULL && StepFirst -> Next == R8B_NULL )
+		{
+			((CDSPFracInterpolator*) (CDSPProcessor*) StepFirst) ->
+				setRatio( aSrcSampleRate, aDstSampleRate );
+		}
+	}
+
+	/**
 	 * @brief Performs sample rate conversion.
 	 *
 	 * If the source and destination sample rates are equal, the resampler

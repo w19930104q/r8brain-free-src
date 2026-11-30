@@ -357,6 +357,132 @@ public:
 		return( l0 );
 	}
 
+	/**
+	 * @brief Returns the number of unprocessed input samples currently
+	 * buffered in the internal input accumulator (partial block).
+	 */
+
+	int getBufferedInputCount() const
+	{
+		if( UpShift >= 0 )
+		{
+			return( InputLen - InDataLeft ) >> UpShift;
+		}
+
+		return( InputLen - InDataLeft );
+	}
+
+	/**
+	 * @brief Returns the number of input samples from the overlap region
+	 * (previous input data used for overlap-save).
+	 */
+
+	int getPrevInputLen() const
+	{
+		return( PrevInputLen );
+	}
+
+	/**
+	 * @brief Fills the caller-provided buffer with the overlap data
+	 * (PrevInput) needed to prime a replacement CDSPBlockConvolver that
+	 * uses the same filter kernel and the same internal block size.
+	 *
+	 * @param[out] buf Destination buffer, must hold at least
+	 * getPrevInputLen() elements.
+	 */
+
+	void getPrevInput( double* buf ) const
+	{
+		memcpy( buf, PrevInput,
+			(size_t) PrevInputLen * sizeof( buf[ 0 ]));
+	}
+
+	/**
+	 * @brief Returns a pointer to the current input accumulation buffer
+	 * (CurInput).
+	 */
+
+	const double* getCurInput() const
+	{
+		return( CurInput );
+	}
+
+	/**
+	 * @brief Returns the current value of InDataLeft (samples remaining
+	 * before the next FFT block is triggered).
+	 */
+
+	int getInDataLeft() const
+	{
+		return( InDataLeft );
+	}
+
+	/**
+	 * @brief Returns the current UpSkip value.
+	 */
+
+	int getUpSkip() const
+	{
+		return( UpSkip );
+	}
+
+	/**
+	 * @brief Returns the current DownSkip value.
+	 */
+
+	int getDownSkip() const
+	{
+		return( DownSkip );
+	}
+
+	/**
+	 * @brief Returns the remaining latency that still needs to be
+	 * consumed.
+	 */
+
+	int getLatencyLeft() const
+	{
+		return( LatencyLeft );
+	}
+
+	/**
+	 * @brief Injects overlap and input-buffer state from a previously-
+	 * used CDSPBlockConvolver that shared the same filter kernel and
+	 * identical up/down factors.
+	 *
+	 * @param prevInput Overlap data to copy into PrevInput.
+	 * @param prevInputLen Length of the overlap data.
+	 * @param curInput Current input buffer content.
+	 * @param inDataLeft Number of samples still needed until the next
+	 * FFT block.
+	 * @param upSkip Current upsampling skip position.
+	 * @param downSkip Current downsampling skip position.
+	 * @param latencyLeft Remaining latency to consume.
+	 */
+
+	void injectState( const double* prevInput, int prevInputLen,
+		const double* curInput, int inDataLeft,
+		int upSkip, int downSkip, int latencyLeft )
+	{
+		R8BASSERT( prevInputLen == PrevInputLen );
+		R8BASSERT( inDataLeft >= 0 && inDataLeft <= InputLen );
+
+		memcpy( PrevInput, prevInput,
+			(size_t) prevInputLen * sizeof( PrevInput[ 0 ]));
+
+		InDataLeft = inDataLeft;
+		UpSkip = upSkip;
+		DownSkip = downSkip;
+		LatencyLeft = latencyLeft;
+
+		const int offs = InputLen - InDataLeft;
+		if( offs > 0 )
+		{
+			memcpy( CurInput, curInput,
+				(size_t) offs * sizeof( CurInput[ 0 ]));
+		}
+	}
+
 private:
 	CRefKeeper< CDSPFIRFilter > Filter; ///< Filter in use.
 	CPtrKeeper< CDSPRealFFTKeeper > fftin; ///< FFT object 1, used to produce

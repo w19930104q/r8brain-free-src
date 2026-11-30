@@ -844,6 +844,65 @@ public:
 		}
 	}
 
+	/**
+	 * @brief Changes the source and destination sample rates dynamically
+	 * while preserving the current input position so that the source
+	 * sample cursor advances continuously without repeats or gaps.
+	 *
+	 * The ring-buffer content is unaffected; only the fractional-stepping
+	 * state is recalibrated.
+	 *
+	 * @param aSrcSampleRate New source sample rate.
+	 * @param aDstSampleRate New destination sample rate.
+	 */
+
+	void setRatio( const double aSrcSampleRate,
+		const double aDstSampleRate )
+	{
+		R8BASSERT( aSrcSampleRate > 0.0 );
+		R8BASSERT( aDstSampleRate > 0.0 );
+
+		SrcSampleRate = aSrcSampleRate;
+		DstSampleRate = aDstSampleRate;
+		FracStep = SrcSampleRate / DstSampleRate;
+
+		if( IsWhole )
+		{
+			int newInStep;
+			int newOutStep;
+			IsWhole = getWholeStepping( SrcSampleRate, DstSampleRate,
+				newInStep, newOutStep );
+
+			if( IsWhole )
+			{
+				InStep = newInStep;
+				OutStep = newOutStep;
+				const double spos = InPosFracW * (double) OutStep /
+					(double) InStep;
+				InPosFracW = (int) spos;
+				LatencyFrac = ( spos - InPosFracW ) / InStep;
+			}
+			else
+			{
+				convfn = &CDSPFracInterpolator :: convolve2;
+				InPosFrac = 0.0;
+				InPosInt = 0;
+				InPosShift = 0.0;
+			}
+		}
+		else
+		{
+			const double curInPos = (double) InPosInt + InPosFrac;
+			InPosShift = curInPos / FracStep;
+
+			if( (int) InPosShift > 1000 )
+			{
+				InPosInt = 0;
+				InPosShift = InPosFrac / FracStep;
+			}
+		}
+	}
+
 	virtual int process( double* ip, int l, double*& op0 )
 	{
 		R8BASSERT( l >= 0 );
